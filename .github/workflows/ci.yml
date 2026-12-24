@@ -1,0 +1,41 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - pnpm typecheck && pnpm test && pnpm build
+          - pnpm --filter dashboard exec playwright install --with-deps chromium && pnpm e2e
+          - pnpm chaos
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: hookyard
+          POSTGRES_PASSWORD: hookyard
+        ports: ["5544:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hookyard" --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      DATABASE_URL: postgres://hookyard:hookyard@127.0.0.1:5544/hookyard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: echo "MASTER_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+      - run: ${{ matrix.check }}

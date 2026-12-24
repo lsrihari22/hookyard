@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.pgdata/
+.env
+*.log
+test-results/
+INTERVIEW-NOTES.md

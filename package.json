@@ -1,0 +1,23 @@
+{
+  "name": "hookyard",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "bootstrap": "node scripts/bootstrap.mjs && node scripts/db.mjs start && pnpm migrate",
+    "db:start": "node scripts/db.mjs start",
+    "db:stop": "node scripts/db.mjs stop",
+    "migrate": "pnpm --filter server migrate",
+    "demo": "pnpm --filter dashboard build && pnpm --filter server demo",
+    "dev:dashboard": "pnpm --filter dashboard dev",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --parallel typecheck",
+    "build": "pnpm --filter dashboard build",
+    "chaos": "pnpm --filter server chaos",
+    "bench": "pnpm --filter server bench",
+    "e2e": "pnpm --filter dashboard e2e"
+  },
+  "packageManager": "pnpm@10.15.1"
+}

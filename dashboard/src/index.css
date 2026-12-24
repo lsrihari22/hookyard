@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f5f6f8, #101112);
+  --card: light-dark(#ffffff, #191919);
+  --line: light-dark(#dfe2e6, #313335);
+  --ink: light-dark(#191919, #efefef);
+  --muted: light-dark(#5f6368, #a3a6aa);
+  --accent: light-dark(#2370cd, #519ced);
+  --button: #2370cd;
+  --delivered: light-dark(#257de0, #338ced);
+  --failed: light-dark(#f47230, #e76624);
+  --good: #0aac23;
+  --warning: #fbb315;
+  --critical: #dc3c3d;
+}
+@theme inline {
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+body {
+  background: var(--page);
+  color: var(--ink);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+dialog {
+  color: inherit;
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+@utility card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+@utility btn {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--card);
+  &:hover:not(:disabled) {
+    border-color: var(--muted);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+@utility btn-primary {
+  background: var(--button);
+  border-color: var(--button);
+  color: #fff;
+}
+@utility field {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-size: 14px;
+  background: var(--page);
+}
