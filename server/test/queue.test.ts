@@ -25,13 +25,18 @@ describe("claiming", () => {
     await seedEndpoint(db, { projectId, maxInFlight: 100 });
     await publishMany(projectId, 60);
     const seen: string[] = [];
+    const deadline = Date.now() + 10_000;
     await Promise.all(
       Array.from({ length: 12 }, async (_, worker) => {
-        for (let round = 0; round < 25; round++) seen.push(...(await claim(db, `w${worker}`, 5, queueOptions)).map((d) => d.id));
+        while (seen.length < 120 && Date.now() < deadline) {
+          seen.push(...(await claim(db, `w${worker}`, 5, queueOptions)).map((d) => d.id));
+        }
       }),
     );
     expect(seen).toHaveLength(120);
     expect(new Set(seen).size).toBe(120);
+    const { rows } = await db.query<{ id: string }>("select id from deliveries where status = 'delivering' and attempts = 1");
+    expect(rows.map((row) => row.id).sort()).toEqual(seen.sort());
   });
 
   it("never exceeds an endpoint's limit when workers race", async () => {
