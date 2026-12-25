@@ -8,6 +8,7 @@
     "migrate": "tsx src/migrate.ts",
     "project": "tsx src/create-project.ts",
     "demo": "tsx scripts/demo.ts",
+    "hosted-demo": "tsx src/hosted.ts",
     "chaos": "tsx scripts/chaos.ts",
     "bench": "tsx scripts/bench.ts",
     "test": "vitest run",
