@@ -14,7 +14,7 @@ process.env.RETENTION_DAYS ??= "1";
 const config = loadConfig();
 const db = createPool(config.DATABASE_URL, 10);
 await migrate(db);
-const demo = await createHostedDemo(db, config);
+const demo = await createHostedDemo(db, config, { trustProxy: Number(process.env.TRUST_PROXY ?? 0) });
 const server = demo.app.listen(config.PORT, "0.0.0.0", (error) => {
   if (error) throw error;
   console.log(`Hosted demo is running on port ${config.PORT}`);

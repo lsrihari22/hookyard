@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import express, { type RequestHandler } from "express";
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import { createApp, type AppConfig } from "./app.ts";
 import type { Db } from "./db.ts";
 import { createEndpoint } from "./endpoints.ts";
@@ -18,15 +18,21 @@ export interface HostedDemoOptions {
   keepMs: number;
   eventGapMs: number;
   requestsPerMinute: number;
+  requestsPerSandbox: number;
+  startsPerClient: number;
+  trustProxy: number;
   maxBodyBytes: number;
 }
 
 export const defaultOptions: HostedDemoOptions = {
   maxActive: 8,
   trafficMs: 10 * 60_000,
-  keepMs: 60 * 60_000,
+  keepMs: 20 * 60_000,
   eventGapMs: 500,
   requestsPerMinute: 30,
+  requestsPerSandbox: 150,
+  startsPerClient: 3,
+  trustProxy: 0,
   maxBodyBytes: 8 * 1024,
 };
 
@@ -70,6 +76,15 @@ ${button ? `<ul>
 </body>
 </html>`;
 
+function clientKey(address = "") {
+  if (!address.includes(":") || address.includes(".")) return address;
+  const [head = "", tail] = address.split("::");
+  const start = head.split(":").filter(Boolean);
+  const end = tail?.split(":").filter(Boolean) ?? [];
+  const middle = tail === undefined ? [] : Array<string>(Math.max(0, 8 - start.length - end.length)).fill("0");
+  return [...start, ...middle, ...end].slice(0, 4).join(":");
+}
+
 async function startReceivers() {
   const startedAt = Date.now();
   const billingIsDown = () => {
@@ -111,12 +126,14 @@ export async function createHostedDemo(db: Db, config: AppConfig, overrides: Par
   const receivers = await startReceivers();
   const wake = createWaker(db);
   const active = new Map<string, NodeJS.Timeout>();
-  const usage = new Map<string, { windowStart: number; count: number }>();
+  const usage = new Map<string, { createdAt: number; windowStart: number; count: number; total: number }>();
+  const starts = new Map<string, number[]>();
   let starting = 0;
 
   const removeOld = async (ageMs: number) => {
     await db.query("delete from projects where name = $1 and created_at <= now() - $2 * interval '1 millisecond'", [SANDBOX_NAME, ageMs]);
-    for (const [key, entry] of usage) if (Date.now() - entry.windowStart > 60_000) usage.delete(key);
+    for (const [key, entry] of usage) if (Date.now() - entry.createdAt >= ageMs) usage.delete(key);
+    for (const [client, times] of starts) if (times.every((time) => Date.now() - time >= options.trafficMs)) starts.delete(client);
   };
   await removeOld(0);
   const sweeper = setInterval(() => {
@@ -149,6 +166,8 @@ export async function createHostedDemo(db: Db, config: AppConfig, overrides: Par
     for (const receiver of receivers.list) {
       await createEndpoint(db, project.id, { url: receiver.url, description: receiver.name, eventTypes: receiver.types, maxInFlight: 5 }, config.MASTER_KEY);
     }
+    const now = Date.now();
+    usage.set(`Bearer ${apiKey}`, { createdAt: now, windowStart: now, count: 0, total: 0 });
     startTraffic(project.id);
     return apiKey;
   }
@@ -159,22 +178,24 @@ export async function createHostedDemo(db: Db, config: AppConfig, overrides: Par
   const fixed = refuse(403, "demo_limit", "The hosted demo uses fixed receivers. Run Hookyard yourself to change them");
 
   const limited: RequestHandler = (request, response, next) => {
-    const key = request.headers.authorization ?? "";
-    const now = Date.now();
-    let entry = usage.get(key);
-    if (!entry || now - entry.windowStart > 60_000) {
-      if (usage.size >= 5000) usage.clear();
-      entry = { windowStart: now, count: 0 };
-      usage.set(key, entry);
+    const entry = usage.get(request.headers.authorization ?? "");
+    if (!entry) return next();
+    if (Date.now() - entry.windowStart > 60_000) {
+      entry.windowStart = Date.now();
+      entry.count = 0;
+    }
+    if (entry.total >= options.requestsPerSandbox) {
+      return refuse(429, "demo_limit", "This demo has used all its requests. Start a new one at /demo")(request, response, next);
     }
     if (++entry.count > options.requestsPerMinute) {
       return refuse(429, "rate_limited", "Too many requests, wait a minute and try again")(request, response, next);
     }
+    entry.total++;
     next();
   };
   const smallBody: RequestHandler = (request, response, next) => {
     const length = Number(request.headers["content-length"] ?? Number.NaN);
-    if (request.headers["transfer-encoding"] !== undefined || !(length <= options.maxBodyBytes)) {
+    if (request.headers["transfer-encoding"] !== undefined || request.headers["content-encoding"] !== undefined || !(length <= options.maxBodyBytes)) {
       return refuse(413, "demo_limit", "Events in the hosted demo can be at most 8 KB")(request, response, next);
     }
     next();
@@ -187,6 +208,7 @@ export async function createHostedDemo(db: Db, config: AppConfig, overrides: Par
 
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", options.trustProxy);
 
   const guard = express.Router();
   guard.get("/{*path}", (_request, _response, next) => next("router"));
@@ -205,13 +227,19 @@ export async function createHostedDemo(db: Db, config: AppConfig, overrides: Par
     next();
   });
   app.get("/demo", (_request, response) => {
-    response.send(html("You get a private copy with live traffic. It is deleted after an hour."));
+    response.send(html(`You get a private copy with live traffic. It is deleted after ${Math.round(options.keepMs / 60_000)} minutes.`));
   });
-  app.post("/demo", async (_request, response) => {
+  app.post("/demo", async (request, response) => {
+    const client = clientKey(request.ip);
+    const recent = (starts.get(client) ?? []).filter((time) => Date.now() - time < options.trafficMs);
+    if (recent.length >= options.startsPerClient) {
+      return void response.status(429).send(html("You have started several demos already. Please try again in ten minutes.", false));
+    }
     if (active.size + starting >= options.maxActive) {
       return void response.status(503).send(html("All demo places are in use right now. Please try again in a few minutes.", false));
     }
     starting++;
+    starts.set(client, [...recent, Date.now()]);
     try {
       const apiKey = await createSandbox();
       response.cookie(COOKIE, randomBytes(8).toString("hex"), { httpOnly: true, sameSite: "lax", maxAge: options.keepMs });
@@ -226,6 +254,15 @@ export async function createHostedDemo(db: Db, config: AppConfig, overrides: Par
   });
 
   app.use(createApp(db, { ...config, ALLOW_PRIVATE_TARGETS: false }));
+
+  const onError: ErrorRequestHandler = (error, request, response, next) => {
+    if (response.headersSent) return next(error);
+    const status = typeof error?.status === "number" && error.status >= 400 && error.status < 500 ? error.status : 500;
+    if (status === 500) console.error(error);
+    if (request.path.startsWith("/demo")) return void response.status(status).send(html("The demo could not start. Please try again in a minute.", false));
+    refuse(status, status === 500 ? "internal" : "invalid_request", status === 500 ? "Something went wrong" : "Invalid request")(request, response, next);
+  };
+  app.use(onError);
 
   return {
     app,
